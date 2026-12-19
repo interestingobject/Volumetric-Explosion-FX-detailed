@@ -383,7 +383,7 @@ public static class PreviewWreck
             var go=w.Own(GameObject.CreatePrimitive(PrimitiveType.Cube)); UnityEngine.Object.DestroyImmediate(go.GetComponent<Collider>()); go.name="Smoke shadow";
             go.transform.SetParent(w.Ground,false); go.transform.localPosition=new Vector3((float)dx,0.5f*box,(float)dz); go.transform.localScale=new Vector3(2*radius,4*box,2*radius);
             w.Shadow=w.Own(new Material(PreviewVolumes.Load("SmokeShadow",true))); w.Shadow.SetTexture("_NoiseTex",NoiseTexture.Ensure());
-            PreviewVolumes.BindFireSim(w.Shadow);
+            PreviewVolumes.BindFireSim(w.Shadow,true);
             w.Shadow.SetMatrix("_ShadowFrame",w.Ground.worldToLocalMatrix); w.Shadow.SetVector("_ShadowArea",new Vector4((float)dx,(float)dz,radius,2.5f*box));
             w.ShadowRenderer=go.GetComponent<MeshRenderer>(); w.ShadowRenderer.sharedMaterial=w.Shadow;
         }

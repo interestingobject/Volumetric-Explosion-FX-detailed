@@ -21,7 +21,13 @@ namespace VolumetricExplosionFX.Ksp
             // Apple GPUs pay much more for the ray-marched volumes: 1/2 by default there.
             s.VolumeDivisor=Application.platform==RuntimePlatform.OSXPlayer?2:1;
             ConfigNode[] nodes=GameDatabase.Instance.GetConfigNodes(Node);
-            if(nodes.Length>0) Apply(nodes[nodes.Length-1],s);
+            if(nodes.Length>0)
+            {
+                ConfigNode defaults=nodes[nodes.Length-1];
+                Apply(defaults,s);
+                // Config only. Saving the toolbar settings must not mask subsequent edits to Settings.cfg.
+                s.DetailLevel=FxSettings.ParseDetailLevel(defaults.GetValue("detailLevel"));
+            }
             s.Validate(); return s;
         }
         internal const string Node="VOLUMETRIC_EXPLOSION_FX", OldNode="PROJECT_DESTRUCTION_FX", LookNode="LOOK";

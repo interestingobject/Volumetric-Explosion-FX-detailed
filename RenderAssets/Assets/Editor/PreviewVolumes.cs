@@ -615,21 +615,20 @@ public static class PreviewVolumes
         }
     }
     // The baked fireball simulation; VEFX_PREVIEW_NOSIM=1 renders the analytic fireball for comparison.
-    internal static void BindFireSim(Material m)
+    internal static void BindFireSim(Material m,bool shadow=false)
     {
         bool off=Environment.GetEnvironmentVariable("VEFX_PREVIEW_NOSIM")=="1";
         VolumeEvolution.UseSim=!off;
-        m.SetTexture("_FireSimGround",FireSimTexture.Ensure("ground")); m.SetTexture("_FireSimAir",FireSimTexture.Ensure("air"));
-        m.SetTexture("_FireSimGround2",FireSimTexture.Ensure("ground2")); m.SetTexture("_FireSimGround3",FireSimTexture.Ensure("ground3"));
-        m.SetTexture("_FireSimGround4",FireSimTexture.Ensure("ground4")); m.SetTexture("_FireSimAir2",FireSimTexture.Ensure("air2"));
-        FireSim.GroundLoaded=off?1:FireSim.GroundRuns.Length; FireSim.AirLoaded=off?1:FireSim.AirRuns.Length;
-        m.SetTexture("_FireSimNuke",FireSimTexture.Ensure("nuke")); m.SetTexture("_FireSimNuke2",FireSimTexture.Ensure("nuke2")); m.SetTexture("_FireSimNukeAir",FireSimTexture.Ensure("nukeair"));
-        FireSim.NukeHave[0]=FireSim.NukeHave[1]=FireSim.NukeHave[2]=!off;
-        m.SetVector("_SimNukeDims",new Vector4(FireSimTable.NukeNx,FireSimTable.NukeNy,FireSimTable.NukeNz,FireSimTable.NukeFrames));
-        m.SetVector("_SimNukeGeom",new Vector4(FireSimTable.NukeHalf,FireSimTable.NukeHeight,0,0));
-        m.SetVector("_SimDims",new Vector4(FireSimTable.GroundNx,FireSimTable.GroundNy,FireSimTable.GroundNz,FireSimTable.GroundFrames));
-        m.SetVector("_SimAirDims",new Vector4(FireSimTable.AirNx,FireSimTable.AirNy,FireSimTable.AirNz,FireSimTable.AirFrames));
-        m.SetVector("_SimGeom",new Vector4(FireSimTable.GroundHalf,FireSimTable.GroundHeight,FireSimTable.AirHalf,FireSimTable.AirHeight));
+        if(off) return;
+        int level=FxSettings.ParseDetailLevel(Environment.GetEnvironmentVariable("VEFX_PREVIEW_DETAIL"));
+        FireSim.SelectDetail(level);
+        FireSim.Variant[] runs=FireSim.Table(level);
+        var textures=new Texture3D[runs.Length];
+        for(int i=0;i<runs.Length;i++) textures[i]=FireSimTexture.Ensure(level,runs[i]);
+        FireSim.GroundLoaded=FireSim.GroundRuns.Length;
+        FireSim.AirLoaded=FireSim.AirRuns.Length;
+        FireSim.NukeHave[0]=FireSim.NukeHave[1]=FireSim.NukeHave[2]=true;
+        FireSimBindings.Bind(m,textures,level,shadow);
     }
     internal static Vector4 V(Vec4 v) { return new Vector4((float)v.X,(float)v.Y,(float)v.Z,(float)v.W); }
     static readonly string[] LobeNames={"0","1","2","3","4"};

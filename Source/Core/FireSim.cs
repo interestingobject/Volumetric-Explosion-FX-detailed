@@ -6,51 +6,78 @@ namespace VolumetricExplosionFX.Core
     {
         public struct Variant
         {
-            public int Frames, LastWhole; public float Half, Height, TMax, TimePower, RefRadius, SourceY, MaxXZ, MaxY; public float[] Bounds, Radius; public bool Ground;
+            public string Name;
+            public int Nx, Ny, Nz, Frames, LastWhole;
+            public float Half, Height, TMax, TimePower, RefRadius, SourceY, MaxXZ, MaxY;
+            public float[] Bounds, Radius;
+            public bool Ground;
+            public string Family { get { return Name.StartsWith("nuke",StringComparison.Ordinal)?"nuke":Ground?"ground":"air"; } }
+            public int Snapshots(int level) { return level==3 ? (Family=="nuke"?136:128) : Frames; }
+            public int Width(int level) { return level==3 ? Nx*8 : Nx; }
+            public int Depth(int level) { return Nz*Snapshots(level)/(level==3?8:1); }
+            public bool Required(bool saveMemory)
+            {
+                return !saveMemory||Name=="ground"||Name=="air"||Name=="nuke"||Name=="nukeair";
+            }
         }
-        public static readonly Variant Ground=new Variant { Frames=FireSimTable.GroundFrames, Half=FireSimTable.GroundHalf, Height=FireSimTable.GroundHeight,
-            TMax=FireSimTable.GroundTMax, TimePower=FireSimTable.GroundTimePower, RefRadius=FireSimTable.GroundRefRadius, SourceY=FireSimTable.GroundSourceY,
-            MaxXZ=FireSimTable.GroundMaxXZ, MaxY=FireSimTable.GroundMaxY, Bounds=FireSimTable.GroundBounds, Radius=FireSimTable.GroundRadius, LastWhole=Whole(FireSimTable.GroundBounds,FireSimTable.GroundFrames,FireSimTable.GroundHeight), Ground=true };
-        public static readonly Variant Ground2=new Variant { Frames=FireSimTable.Ground2Frames, Half=FireSimTable.Ground2Half, Height=FireSimTable.Ground2Height,
-            TMax=FireSimTable.Ground2TMax, TimePower=FireSimTable.Ground2TimePower, RefRadius=FireSimTable.Ground2RefRadius, SourceY=FireSimTable.Ground2SourceY,
-            MaxXZ=FireSimTable.Ground2MaxXZ, MaxY=FireSimTable.Ground2MaxY, Bounds=FireSimTable.Ground2Bounds, Radius=FireSimTable.Ground2Radius, LastWhole=Whole(FireSimTable.Ground2Bounds,FireSimTable.Ground2Frames,FireSimTable.Ground2Height), Ground=true };
-        public static readonly Variant Ground3=new Variant { Frames=FireSimTable.Ground3Frames, Half=FireSimTable.Ground3Half, Height=FireSimTable.Ground3Height,
-            TMax=FireSimTable.Ground3TMax, TimePower=FireSimTable.Ground3TimePower, RefRadius=FireSimTable.Ground3RefRadius, SourceY=FireSimTable.Ground3SourceY,
-            MaxXZ=FireSimTable.Ground3MaxXZ, MaxY=FireSimTable.Ground3MaxY, Bounds=FireSimTable.Ground3Bounds, Radius=FireSimTable.Ground3Radius, LastWhole=Whole(FireSimTable.Ground3Bounds,FireSimTable.Ground3Frames,FireSimTable.Ground3Height), Ground=true };
-        public static readonly Variant Ground4=new Variant { Frames=FireSimTable.Ground4Frames, Half=FireSimTable.Ground4Half, Height=FireSimTable.Ground4Height,
-            TMax=FireSimTable.Ground4TMax, TimePower=FireSimTable.Ground4TimePower, RefRadius=FireSimTable.Ground4RefRadius, SourceY=FireSimTable.Ground4SourceY,
-            MaxXZ=FireSimTable.Ground4MaxXZ, MaxY=FireSimTable.Ground4MaxY, Bounds=FireSimTable.Ground4Bounds, Radius=FireSimTable.Ground4Radius, LastWhole=Whole(FireSimTable.Ground4Bounds,FireSimTable.Ground4Frames,FireSimTable.Ground4Height), Ground=true };
-        public static readonly Variant Air=new Variant { Frames=FireSimTable.AirFrames, Half=FireSimTable.AirHalf, Height=FireSimTable.AirHeight,
-            TMax=FireSimTable.AirTMax, TimePower=FireSimTable.AirTimePower, RefRadius=FireSimTable.AirRefRadius, SourceY=FireSimTable.AirSourceY,
-            MaxXZ=FireSimTable.AirMaxXZ, MaxY=FireSimTable.AirMaxY, Bounds=FireSimTable.AirBounds, Radius=FireSimTable.AirRadius, LastWhole=Whole(FireSimTable.AirBounds,FireSimTable.AirFrames,FireSimTable.AirHeight), Ground=false };
-        public static readonly Variant Air2=new Variant { Frames=FireSimTable.Air2Frames, Half=FireSimTable.Air2Half, Height=FireSimTable.Air2Height,
-            TMax=FireSimTable.Air2TMax, TimePower=FireSimTable.Air2TimePower, RefRadius=FireSimTable.Air2RefRadius, SourceY=FireSimTable.Air2SourceY,
-            MaxXZ=FireSimTable.Air2MaxXZ, MaxY=FireSimTable.Air2MaxY, Bounds=FireSimTable.Air2Bounds, Radius=FireSimTable.Air2Radius, LastWhole=Whole(FireSimTable.Air2Bounds,FireSimTable.Air2Frames,FireSimTable.Air2Height), Ground=false };
+
+        public static string LevelName(int level)
+        {
+            switch(level)
+            {
+                case 1: return "original";
+                case 2: return "hires";
+                case 3: return "hires-hirefresh";
+                default: throw new ArgumentOutOfRangeException("level");
+            }
+        }
+        public static string AssetPath(int level,string name)
+        {
+            string folder=level==1?"":LevelName(level)+"/";
+            return "Assets/FireSim/"+folder+"FireSim_"+name+".asset";
+        }
+        // The two detailed bakes share their bounds and clock. Only the texture lookup changes.
+        public static Variant[] Table(int level) { return level==1?FireSimTable.Original:FireSimTable.Detailed; }
+        public static readonly Variant[] GroundRuns=new Variant[4], AirRuns=new Variant[2], NukeRuns=new Variant[3];
+        public static Variant Ground { get { return GroundRuns[0]; } }
+        public static Variant Ground2 { get { return GroundRuns[1]; } }
+        public static Variant Ground3 { get { return GroundRuns[2]; } }
+        public static Variant Ground4 { get { return GroundRuns[3]; } }
+        public static Variant Air { get { return AirRuns[0]; } }
+        public static Variant Air2 { get { return AirRuns[1]; } }
+        public static Variant Nuke { get { return NukeRuns[0]; } }
+        public static Variant Nuke2 { get { return NukeRuns[1]; } }
+        public static Variant NukeAir { get { return NukeRuns[2]; } }
+        static double BaseRef, BaseXZ, BaseY;
+
+        static FireSim()
+        {
+            foreach(Variant[] runs in new[]{ FireSimTable.Original, FireSimTable.Detailed })
+                for(int i=0;i<runs.Length;i++)
+                    runs[i].LastWhole=Whole(runs[i].Bounds,runs[i].Frames,runs[i].Height);
+            SelectDetail(FxSettings.DefaultDetailLevel);
+        }
+        public static void SelectDetail(int level)
+        {
+            Variant[] runs=Table(level);
+            Array.Copy(runs,0,GroundRuns,0,4);
+            Array.Copy(runs,4,AirRuns,0,2);
+            Array.Copy(runs,6,NukeRuns,0,3);
+            BaseRef=Math.Min(Math.Min(Ground.RefRadius,Ground2.RefRadius),Air.RefRadius);
+            BaseXZ=Math.Max(Math.Max(Ground.MaxXZ,Ground2.MaxXZ),Air.MaxXZ);
+            BaseY=Math.Max(Math.Max(Ground.MaxY,Ground2.MaxY),Air.MaxY);
+        }
+
         // 1.1: several baked runs per place, so explosions of one kind do not all take the same shape.
         // Ground: 0 mushroom on a stem, 1 squat and ragged, 2 tall narrow column, 3 bushy chaotic ball without a stem.
         // Air: 0 ragged ball, 1 calm bubble rolling up into a ring cap that trails streamers.
         // A nuclear detonation's own run (1.1): a big buoyant fireball rolling into a toroidal cap under stable air, in a box
         // twice as tall. Not among the random shapes: only a nuke takes it (NukeRun).
-        public static readonly Variant Nuke=new Variant { Frames=FireSimTable.NukeFrames, Half=FireSimTable.NukeHalf, Height=FireSimTable.NukeHeight,
-            TMax=FireSimTable.NukeTMax, TimePower=FireSimTable.NukeTimePower, RefRadius=FireSimTable.NukeRefRadius, SourceY=FireSimTable.NukeSourceY,
-            MaxXZ=FireSimTable.NukeMaxXZ, MaxY=FireSimTable.NukeMaxY, Bounds=FireSimTable.NukeBounds, Radius=FireSimTable.NukeRadius,
-            LastWhole=Whole(FireSimTable.NukeBounds,FireSimTable.NukeFrames,FireSimTable.NukeHeight), Ground=true };
-        public static readonly Variant Nuke2=new Variant { Frames=FireSimTable.Nuke2Frames, Half=FireSimTable.Nuke2Half, Height=FireSimTable.Nuke2Height,
-            TMax=FireSimTable.Nuke2TMax, TimePower=FireSimTable.Nuke2TimePower, RefRadius=FireSimTable.Nuke2RefRadius, SourceY=FireSimTable.Nuke2SourceY,
-            MaxXZ=FireSimTable.Nuke2MaxXZ, MaxY=FireSimTable.Nuke2MaxY, Bounds=FireSimTable.Nuke2Bounds, Radius=FireSimTable.Nuke2Radius,
-            LastWhole=Whole(FireSimTable.Nuke2Bounds,FireSimTable.Nuke2Frames,FireSimTable.Nuke2Height), Ground=true };
-        public static readonly Variant NukeAir=new Variant { Frames=FireSimTable.NukeairFrames, Half=FireSimTable.NukeairHalf, Height=FireSimTable.NukeairHeight,
-            TMax=FireSimTable.NukeairTMax, TimePower=FireSimTable.NukeairTimePower, RefRadius=FireSimTable.NukeairRefRadius, SourceY=FireSimTable.NukeairSourceY,
-            MaxXZ=FireSimTable.NukeairMaxXZ, MaxY=FireSimTable.NukeairMaxY, Bounds=FireSimTable.NukeairBounds, Radius=FireSimTable.NukeairRadius,
-            LastWhole=Whole(FireSimTable.NukeairBounds,FireSimTable.NukeairFrames,FireSimTable.NukeairHeight), Ground=false };
         // Nuclear runs: 4 the rolling mushroom, 5 a rougher boiling one ("Trinity"), 6 an air burst (no ground under it).
         public const int NukeRun=4, NukeRun2=5, NukeAirRun=6;
-        public static readonly Variant[] NukeRuns={ Nuke, Nuke2, NukeAir };
         public static readonly bool[] NukeHave=new bool[3];   // which of them loaded
         public static bool NukeLoaded { get { return NukeHave[0]; } set { NukeHave[0]=value; } }
         public static bool IsNukeRun(int run) { return run>=NukeRun&&run<=NukeAirRun; }
-        public static readonly Variant[] GroundRuns={ Ground, Ground2, Ground3, Ground4 };
-        public static readonly Variant[] AirRuns={ Air, Air2 };
         // How many runs of each are loaded (VolumeAssets, the bench); 1 = only the first, as before.
         public static int GroundLoaded=1, AirLoaded=1;
         public static int Usable(bool surface,int run)
@@ -73,8 +100,6 @@ namespace VolumetricExplosionFX.Core
         }
         // The proxy box must hold the gas: smallest reference radius and largest extents over the first runs (as before the
         // extra shapes, so those boxes do not change) and the runs this explosion actually takes.
-        static readonly double BaseRef=Math.Min(Math.Min(Ground.RefRadius,Ground2.RefRadius),Air.RefRadius);
-        static readonly double BaseXZ=Math.Max(Math.Max(Ground.MaxXZ,Ground2.MaxXZ),Air.MaxXZ), BaseY=Math.Max(Math.Max(Ground.MaxY,Ground2.MaxY),Air.MaxY);
         public static void Extents(int groundRun,int airRun,out double refRadius,out double maxXZ,out double maxY)
         {
             Variant g=Run(true,groundRun), a=Run(false,airRun);

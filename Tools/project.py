@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cross-platform build/tests/package/deploy. No game binaries in Git or ZIP."""
 import argparse, hashlib, json, os, re, shutil, subprocess, sys, zipfile
-from shaders import sources_digest
+from shaders import bundle_checksums, bundle_names, file_sha256, hash_contents, sources_digest
 from localization import validate_localization
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
@@ -14,9 +14,9 @@ def digest():
     h=hashlib.sha256()
     inputs=list((ROOT/'Source').rglob('*.cs'))+list((ROOT/'Tests').glob('*.cs'))+list((ROOT/'Tests').glob('*.csproj'))+list((ROOT/'Tests').glob('test_*.py'))
     inputs+=list((ROOT/'GameData').rglob('*.cfg'))+[ROOT/'GameData'/NAME/'README.md',ROOT/'LICENSE',ROOT/'CREDITS.md',ROOT/'Tools/project.py']
-    inputs+=[p for p in (ROOT/'RenderAssets').rglob('*') if p.is_file() and p.suffix!='.meta']+[ROOT/'Tools/shaders.py',ROOT/'Tools/localization.py']
+    inputs+=[p for p in (ROOT/'RenderAssets').rglob('*') if p.is_file() and p.suffix!='.meta']+[ROOT/'Tools/shaders.py',ROOT/'Tools/localization.py',ROOT/'Tools/firesim.py']
     for p in sorted(inputs):
-        h.update(p.relative_to(ROOT).as_posix().encode()); h.update(p.read_bytes())
+        h.update(p.relative_to(ROOT).as_posix().encode()); hash_contents(p, h)
     return h.hexdigest()
 def configuration(args):
     p=ROOT/'config.local.json'
@@ -74,9 +74,12 @@ def build(args):
     if asset_dir.exists():
         for old in asset_dir.glob('vefx-*.unity3d'): old.unlink()
     for platform in ['windows','mac']:
-        bundle=verified_bundle(platform)
-        if bundle:
-            asset_dir.mkdir(exist_ok=True);shutil.copy2(bundle,asset_dir/bundle.name);bundles.append(platform)
+        checksums = verified_bundle(platform)
+        if checksums:
+            asset_dir.mkdir(exist_ok=True)
+            for name in checksums:
+                shutil.copy2(BUILD/'shader-bundles'/platform/name, asset_dir/name)
+            bundles.append(platform)
     (BUILD/'build-receipt.json').write_text(json.dumps({'source_sha256':digest(),'version':VERSION,'actual_ksp_assembly_build':True,'shader_bundles':bundles},indent=2)+'\n')
     print('Built plugin against actual KSP assemblies. No dependency DLLs copied.')
 def test(args):
@@ -103,11 +106,12 @@ def validate_tree(folder):
         expected.add(relative)
     built=json.loads((BUILD/'build-receipt.json').read_text()).get('shader_bundles',[])
     for platform in ['windows','mac']:
-        packaged=folder/'Assets'/('vefx-'+platform+'.unity3d')
         if platform in built:
-            original=verified_bundle(platform)
-            if not original or not packaged.exists() or packaged.read_bytes()!=original.read_bytes(): raise RuntimeError('Shader bundle does not match validated build.')
-            expected.add('Assets/'+packaged.name)
+            checksums = verified_bundle(platform)
+            if not checksums or bundle_checksums(folder/'Assets', platform) != checksums:
+                raise RuntimeError('Shader bundle does not match validated build.')
+            for name in checksums:
+                expected.add('Assets/' + name)
     actual={p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_file()}
     if actual!=expected: raise RuntimeError('Invalid GameData contents: '+repr(actual.symmetric_difference(expected)))
     dll=folder/'Plugins'/(NAME+'.dll')
@@ -119,12 +123,14 @@ def verified_bundle(platform):
     output=BUILD/'shader-bundles'/platform
     receipt=output/'receipt.json'
     if not receipt.exists(): return None
-    data=json.loads(receipt.read_text());bundle=output/('vefx-'+platform+'.unity3d')
+    data=json.loads(receipt.read_text())
     if data.get('source_sha256')!=sources_digest() or data.get('unity')!='2019.4.18f1' or data.get('target')!=platform or not data.get('bundle_built'):
         raise RuntimeError('Rebuild current '+platform+' shader sources before packaging.')
-    if bundle.read_bytes()[:7]!=b'UnityFS' or hashlib.sha256(bundle.read_bytes()).hexdigest()!=data.get('sha256'):
+    checksums = bundle_checksums(output, platform)
+    if checksums != data.get('bundle_sha256') or checksums[bundle_names(platform)[0]] != data.get('sha256'):
         raise RuntimeError('Shader bundle checksum/format failed.')
-    return bundle
+    return checksums
+
 def require_distribution_bundle(platform, require_host_probe=True):
     bundle=verified_bundle(platform)
     if bundle is None:
@@ -156,7 +162,7 @@ def package(args):
             if p.is_file(): z.write(p,p.relative_to(BUILD).as_posix())
     with zipfile.ZipFile(out) as z:
         if z.testzip() is not None: raise RuntimeError('ZIP checksum validation failed')
-    (dest/'package-validation.json').write_text(json.dumps({'package':out.name,'sha256':hashlib.sha256(out.read_bytes()).hexdigest(),'source_sha256':digest(),
+    (dest/'package-validation.json').write_text(json.dumps({'package':out.name,'sha256':file_sha256(out),'source_sha256':digest(),
       'package_verified':True,'package_kind':'private-test' if private_test else 'distribution-candidate','target':platform,'shader_bundles':bundled,'release_ready':False,
       'target_host_probe_verified':False if private_test else json.loads((BUILD/'shader-bundles'/platform/'receipt.json').read_text()).get('host_render_probe',False),
       'loaded_in_ksp':False,'visually_tested_in_ksp':False,'performance_tested':False},indent=2)+'\n')

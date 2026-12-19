@@ -41,11 +41,11 @@ Shader "VolumetricExplosionFX/HeroVolume"
         _FireSimNuke ("Baked nuclear fireball", 3D) = "" {}
         _FireSimNuke2 ("Second baked nuclear fireball", 3D) = "" {}
         _FireSimNukeAir ("Baked nuclear air burst", 3D) = "" {}
-        _SimNukeDims ("Nuclear texture: nx, ny, nz, frames", Vector) = (56,112,56,24)
+        _SimNukeDims ("Nuclear texture: nx, ny, nz, frames", Vector) = (64,128,64,32)
         _SimNukeGeom ("Nuclear half width, height (simulation units)", Vector) = (2.4,9.6,0,0)
-        _SimDims ("Ground texture: nx, ny, nz, frames", Vector) = (56,70,56,24)
-        _SimAirDims ("Air texture: nx, ny, nz, frames", Vector) = (56,77,56,24)
-        _SimGeom ("Ground half width, height, air half width, height (simulation units)", Vector) = (1.6,4,1.6,4.4)
+        _SimDims ("Ground texture: nx, ny, nz, frames", Vector) = (64,104,64,32)
+        _SimAirDims ("Air texture: nx, ny, nz, frames", Vector) = (64,100,64,32)
+        _SimGeom ("Ground half width, height, air half width, height (simulation units)", Vector) = (1.6,5.2,1.6,5)
         _BlueNoise ("Original blue-noise dither", 2D) = "gray" {}
         _SimFlame ("1.1: flame luminosity (hydrogen burns faint and clear)", Vector) = (1,0,0,0)
     }
@@ -64,6 +64,7 @@ Shader "VolumetricExplosionFX/HeroVolume"
             // VEFX_SIM: the 1.1 baked-simulation fireball. Without it the program is the 1.0/analytic renderer, so the
             // Classic look compiles to exactly the code it always had (the shader compiler reorders maths when code is added).
             #pragma multi_compile __ VEFX_SIM
+            #pragma multi_compile __ VEFX_ORIGINAL VEFX_DENSE
             #include "UnityCG.cginc"
             #include "VolumeDepth.cginc"
             UNITY_DECLARE_DEPTH_TEXTURE(_CameraDepthTexture);
@@ -319,6 +320,23 @@ Shader "VolumetricExplosionFX/HeroVolume"
                 return float3(density,temp,soot);
             }
             // ---- baked fireball simulation (1.1) ---------------------------------------------------------------
+            #include "FireSimAtlas.cginc"
+            #ifdef VEFX_DENSE
+            float4 SimFetch(sampler3D tex,float4 dims,float3 s,float frame)
+            {
+                float f=clamp(frame,0,dims.w-1);
+                float f0=floor(f), f1=min(f0+1,dims.w-1);
+                float4 a=tex3Dlod(tex,float4(FireSimUV(dims,s,f0),0));
+                float4 b=tex3Dlod(tex,float4(FireSimUV(dims,s,f1),0));
+                return lerp(a,b,f-f0);
+            }
+            // Nearest frame only: enough for the soft sun-side shading, half the fetches.
+            float SimFetch1(sampler3D tex,float4 dims,float3 s,float frame)
+            {
+                float f=floor(clamp(frame+0.5,0,dims.w-1));
+                return tex3Dlod(tex,float4(FireSimUV(dims,s,f),0)).x;
+            }
+            #else
             float4 SimFetch(sampler3D tex,float4 dims,float3 s,float frame)
             {
                 float nz=dims.z, count=dims.w;
@@ -336,6 +354,7 @@ Shader "VolumetricExplosionFX/HeroVolume"
                 float nz=dims.z, f=floor(clamp(frame+0.5,0,dims.w-1));
                 return tex3Dlod(tex,float4(s.x,s.y,(f*nz+clamp(s.z*nz,0.5,nz-0.5))/(nz*dims.w),0)).x;
             }
+            #endif
             // One baked run, chosen with real branches: a ?: chain samples every run and keeps one (seven textures read
             // for one used). _SimVariant is the same for the whole draw, so the branches are coherent.
             float4 SimSample(bool ground,float4 dims,float3 s,float frame)
@@ -389,18 +408,41 @@ Shader "VolumetricExplosionFX/HeroVolume"
                 q.x*=mirror;
                 float age=_Context.z;
                 float3 sd=Seed();
+            #ifdef VEFX_ORIGINAL
                 // Large, soft warp only: the simulation gives the form, the noise must not turn it into a sponge.
                 float3 w=N(q*0.42+sd*0.017+float3(0.01,-0.03,0.008)*age).agr-0.5;
                 // (A young nuclear fireball is nearly a perfect sphere: little warp until it starts to roll.)
                 q+=w*0.22*(0.5+0.5*_Look0.y)*(1+1.3*exp(-A.w*0.45))*(_SimShape.w>0.05?_SimShape.w:1)*(_SimVariant>3.5?lerp(0.06,1,smoothstep(2,10,A.w)):1);
 
                 bool nukeRun=_SimVariant>3.5;   // the nuclear runs have their own, taller box (ground or air)
+            #else
+                // Keep the large warp tied to simulation time when the frame count changes.
+                float3 w=N(q*0.42+sd*0.017+float3(0.01,-0.03,0.008)*age).agr-0.5;
+                bool nukeRun=_SimVariant>3.5;
+                float4 dims=nukeRun?_SimNukeDims:ground?_SimDims:_SimAirDims;
+                float phase=A.w/max(dims.w-1,1);
+                float roll=nukeRun?smoothstep(0.09,0.435,phase):1;
+                // (A young nuclear fireball is nearly a perfect sphere: little warp until it starts to roll.)
+                q+=w*0.22*(0.5+0.5*_Look0.y)*(1+1.3*exp(-phase*10.35))*(_SimShape.w>0.05?_SimShape.w:1)*lerp(0.06,1,roll);
+                // Break up the silhouette at a smaller scale before sampling the baked fields.
+                float3 eddy=N(q*1.24+w*0.8+sd*0.033-float3(0,0.12,0)*age).gba-0.5;
+                q+=eddy*0.105*roll*_Look0.y;
+
+            #endif
                 float half_=nukeRun?_SimNukeGeom.x:ground?_SimGeom.x:_SimGeom.z, height=nukeRun?_SimNukeGeom.y:ground?_SimGeom.y:_SimGeom.w;
                 float3 inv=float3(0.5/half_,1/height,0.5/half_);
                 float3 s=float3(q.x*inv.x+0.5,q.y*inv.y,q.z*inv.z+0.5);
                 [branch] if(any(s<0)||any(s>1)) return 0;
+            #ifdef VEFX_ORIGINAL
                 float4 dims=nukeRun?_SimNukeDims:ground?_SimDims:_SimAirDims;
+            #endif
+            #ifdef VEFX_DENSE
+                float4 atlas=dims;
+                float sampleFrame=FireSimSample(A.w,ground,_SimVariant,atlas.w);
+                float4 v=SimSample(ground,atlas,s,sampleFrame);
+            #else
                 float4 v=SimSample(ground,dims,s,A.w);
+            #endif
                 // Soft walls: gas that reaches the edge of the simulated box fades instead of being cut.
                 float3 wall=min(s,1-s); v.x*=smoothstep(0,0.08,min(min(wall.x,wall.z),ground?1-s.y:wall.y));
                 // Once the fireball has burnt out, the column that fed it thins out from the ground up: the bake's late,
@@ -446,11 +488,27 @@ Shader "VolumetricExplosionFX/HeroVolume"
                         // (A nuclear cloud's cells are tens of metres wide: a march of a few cells lit it cell by cell, a
                         // grain; it looks six times farther, which also gives the cap its broad self-shadow.)
                         float3 st=Ls*inv*(nukeRun?6:1);
+            #ifdef VEFX_DENSE
+                        toSun=0.16*SimGas(ground,atlas,s+st*0.12,sampleFrame)+0.26*SimGas(ground,atlas,s+st*0.34,sampleFrame)+0.4*SimGas(ground,atlas,s+st*0.72,sampleFrame);
+            #else
                         toSun=0.16*SimGas(ground,dims,s+st*0.12,A.w)+0.26*SimGas(ground,dims,s+st*0.34,A.w)+0.4*SimGas(ground,dims,s+st*0.72,A.w);
+            #endif
                     }
                     float4 nf=N(q*0.75+w*0.4+sd*0.029+float3(0.012,-0.05,0.01)*age);
                     fine=nf.r;
                     mid=N(q*0.95+w*0.6+sd*0.041+float3(0.02,-0.09,0.017)*age).g*0.6+nf.a*0.4;
+            #ifndef VEFX_ORIGINAL
+                    // Alpha follows the fluid. Fold two scales of detail along its contours,
+                    // so a hot sheet can turn over into a dark crevice as the gas rises.
+                    float dye=v.a-0.5;
+                    float3 fold=q*1.62+eddy*0.18+w*0.42+float3(0.18,-0.22,0.13)*dye+sd*0.061;
+                    fold.y-=age*0.14;
+                    float4 curl=N(fold);
+                    float strand=N(fold*2.15+(curl.agr-0.5)*0.21).g-0.5;
+                    float relief=roll*(0.61*dye+0.86*(curl.g-0.5)+0.50*strand);
+                    mid=saturate(mid+relief);
+                    fine=saturate(fine+roll*(0.43*(curl.b-0.5)+0.30*strand));
+            #endif
                 }
                 return v;
             }
@@ -543,7 +601,7 @@ Shader "VolumetricExplosionFX/HeroVolume"
                 density=lerp(density,max(density,veil),smoothstep(0.35,0.9,1-heat));
                 density*=1-0.35*skin*smoothstep(0.4,0.9,heat);
                 // Cauliflower billows on the cooled smoke's surface: small rounded lumps that rise with it (the bake, about
-                // 56 cells across, is too smooth up close). Only the skin of cooled gas; the flame keeps the bake's folds.
+                // 64 cells across, is too smooth up close). Only the skin of cooled gas; the flame keeps the bake's folds.
                 // (A nuclear cloud grows far past its fireball: its lumps follow the cloud's own size, with a second, finer
                 // octave; sized to the fireball they covered the cap in a cotton-wool fuzz.)
                 float billR=_Nuke.x>0.5?max(_Fire.x,abs(_A0.z)*0.55):_Fire.x;
@@ -583,6 +641,11 @@ Shader "VolumetricExplosionFX/HeroVolume"
                 temp*=lerp(lerp(0.74,0.93,smoothstep(0.4,0.9,heat)),1.1,smoothstep(0.25,0.8,gas));
                 // While the fireball is hot its burning edge glows orange instead of reading as a brown outline.
                 temp=max(temp,0.4*smoothstep(0.45,0.95,heat)*saturate(gas*3)*(0.75+0.5*fine));
+            #ifndef VEFX_ORIGINAL
+                // On a sooty flame, cool folds obscure the fire behind them even at peak heat.
+                float crease=(1-smoothstep(0.24,0.50,mid))*saturate(_Smoke.w*2.5)*saturate(turb)*saturate(grad)*(1-_Nuke.w);
+                temp*=1-0.88*crease;
+            #endif
                 temp=saturate(temp)*smoothstep(0,0.14,heat);
                 // A nuclear fireball is white-hot at first, all through (its surface far hotter than any chemical flame).
                 temp=lerp(temp,max(temp,0.97*saturate(gas*2.5)),_Nuke.w);
@@ -592,6 +655,9 @@ Shader "VolumetricExplosionFX/HeroVolume"
                 gather*=1-0.7*skin*smoothstep(0.3,0.75,heat)*saturate(0.4+1.2*fine);
                 // Once cooler, soot still gathers at the skin in clumps, never as an even band around the silhouette.
                 gather*=1-skin*0.75*smoothstep(0.62,0.3,mid)*(1-smoothstep(0.3,0.75,heat));
+            #ifndef VEFX_ORIGINAL
+                gather=max(gather,crease*smoothstep(0.08,0.38,gas));
+            #endif
                 float soot=saturate(_Smoke.w*1.6)*gather;
                 // Optical depth toward the sun (see SimLobe), with the billows' own relief; -1: not computed this step.
                 shade=sunDue?toSun*4.2*(1+(0.7*(0.5-fine)+0.35*(0.5-mid))*(_Nuke.x>0.5?0.3:1)):-1;
@@ -1022,6 +1088,13 @@ Shader "VolumetricExplosionFX/HeroVolume"
                             glowT=lerp(glowT,saturate(glowT*1.25+0.12),saturate((dot(_Smoke.rgb,0.3333)-0.45)*3));
                             // Flames facing the sun read a little brighter: relief, without a hard terminator.
                             float3 e=Glow(glowT)*(1-0.92*f.z)*lerp(0.62,1.22,saturate(exp(-0.45*od)*1.1));
+            #ifndef VEFX_ORIGINAL
+                            // Separate the yellow hot spots from the cooler orange folds of a smoky
+                            // fuel flame. Retain the original white, hydrogen and nuclear emission.
+                            float fuel=saturate(_Smoke.w*2)*(1-_Motion.y)*_SimFlame.x*(1-saturate(_Nuke.x));
+                            float hotSpot=smoothstep(0.84,1,glowT);
+                            e*=lerp(float3(1,1,1),float3(1.25,0.52+0.55*hotSpot,0.11+0.15*hotSpot),fuel);
+            #endif
                             // A hydrogen flame is faint (a pale pinkish orange, not a white-hot ball).
                             e*=_SimFlame.x;
                             // By day the dull red of cooling soot is lost against the sunlit smoke; only real flame shows. At

@@ -36,7 +36,9 @@ Shader "VolumetricExplosionFX/SmokeShadow"
             #pragma fragment frag
             #pragma target 3.0
             #pragma only_renderers d3d11 glcore metal
+            #pragma multi_compile __ VEFX_DENSE
             #include "UnityCG.cginc"
+            #include "FireSimAtlas.cginc"
             sampler3D _NoiseTex;
             UNITY_DECLARE_DEPTH_TEXTURE(_CameraDepthTexture);
             float4x4 _ShadowFrame;   // world to blast frame (metres)
@@ -61,8 +63,15 @@ Shader "VolumetricExplosionFX/SmokeShadow"
                 float3 s=float3(q.x*0.5/half_+0.5,q.y/height,q.z*0.5/half_+0.5);
                 if(any(s<0)||any(s>1)) return 0;
                 float4 dims=nukeRun?_SimNukeDims:ground?_SimDims:_SimAirDims;
+            #ifdef VEFX_DENSE
+                float4 atlas=dims;
+                float sampleFrame=FireSimSample(A.w,ground,_SimVariant,atlas.w);
+                float f=floor(clamp(sampleFrame+0.5,0,atlas.w-1));
+                float4 uv=float4(FireSimUV(atlas,s,f),0);
+            #else
                 float nz=dims.z, f=floor(clamp(A.w+0.5,0,dims.w-1));
                 float4 uv=float4(s.x,s.y,(f*nz+clamp(s.z*nz,0.5,nz-0.5))/(nz*dims.w),0);
+            #endif
                 float g;   // one run, with real branches (a ?: chain reads every texture)
                 [branch] if(ground)
                 {

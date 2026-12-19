@@ -112,11 +112,53 @@ class Program
             "Malformed translated formatting does not break the settings window");
         Check(new UiText("fr-fr").Format("Value","Value: {0}",1.5)=="Value: 1,5","Fallback messages retain the selected numeric culture");
     }
+    static void DetailChecks()
+    {
+        var settings=new FxSettings();
+        Check(settings.DetailLevel==3&&FxSettings.ParseDetailLevel(null)==3,"Absent explosion detail selects the dense bake");
+        Check(FxSettings.ParseDetailLevel("0")==3&&FxSettings.ParseDetailLevel("4")==3&&
+            FxSettings.ParseDetailLevel("1.5")==3&&FxSettings.ParseDetailLevel("bad")==3,"Invalid explosion detail uses the default");
+        long[] bytes={0,263122944L,500L<<20,2048L<<20};
+        long[] reduced={0,121024512L,230L<<20,952L<<20};
+        var names=new HashSet<string>();
+        for(int level=1;level<=3;level++)
+        {
+            settings.DetailLevel=FxSettings.ParseDetailLevel(level.ToString());
+            settings.ApplyPreset(Quality.Ultra);
+            settings.Validate();
+            var copy=new FxSettings();
+            copy.CopyFrom(settings);
+            Check(copy.DetailLevel==level,"Preset and copy preserve detail "+level);
+            FireSim.SelectDetail(level);
+            var runs=FireSim.Table(level);
+            long total=0, saver=0;
+            int samples=0;
+            bool valid=runs.Length==9;
+            foreach(FireSim.Variant v in runs)
+            {
+                long size=4L*v.Width(level)*v.Ny*v.Depth(level);
+                total+=size;
+                if(v.Required(true)) saver+=size;
+                samples+=v.Snapshots(level);
+                valid&=v.Width(level)<=2048&&v.Depth(level)<=2048&&v.Ny<=2048&&v.Required(false);
+                valid&=v.Bounds.Length==6*v.Frames&&v.Radius.Length==v.Frames&&v.LastWhole>0&&v.LastWhole<v.Frames;
+                valid&=names.Add(FireSim.AssetPath(level,v.Name));
+            }
+            Check(valid&&samples==(level==1?216:level==2?288:1176),"All nine textures and clocks fit detail "+level);
+            Check(total==bytes[level]&&saver==reduced[level],"Full and memory saver texture budgets at detail "+level);
+            Check(FireSim.Ground.Name=="ground"&&FireSim.Air.Name=="air"&&FireSim.NukeAir.Name=="nukeair"&&
+                FireSim.Ground.Frames==(level==1?24:32)&&FireSim.Nuke.Nx==(level==1?56:64),
+                "Selected table, geometry and playback clock at detail "+level);
+        }
+        Check(Object.ReferenceEquals(FireSim.Table(2),FireSim.Table(3)),"Dense snapshots preserve the high resolution bounds");
+    }
+
     static void Main()
     {
         try
         {
             LocalizationChecks();
+            DetailChecks();
             var c=new ResourceClassifier();
             var full=new[]{R("LiquidFuel",100),R("Oxidizer",100)};
             var air=Plan(Part(1.225,full)); var vacuum=Plan(Part(0,full));

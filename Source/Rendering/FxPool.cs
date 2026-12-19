@@ -41,7 +41,7 @@ namespace VolumetricExplosionFX.Rendering
         {
             settings=s;
             CameraRig.Setup();
-            volumes=new VolumeAssets(s.Volumetric,FxSettings.SavesMemory(s.LowMemory,VideoMemory)); assets=new ProceduralAssets(volumes.Particle,volumes.Debris); slots=new FxInstance[s.MaxEvents];
+            volumes=new VolumeAssets(s.Volumetric,FxSettings.SavesMemory(s.LowMemory,VideoMemory),s.DetailLevel); assets=new ProceduralAssets(volumes.Particle,volumes.Debris); slots=new FxInstance[s.MaxEvents];
             lightPriority=new double[slots.Length]; lightChosen=new bool[slots.Length]; lightOrder=new int[slots.Length];
             debris=new DebrisField(s,volumes,assets.Glow);
             hits=new HitBursts(assets);

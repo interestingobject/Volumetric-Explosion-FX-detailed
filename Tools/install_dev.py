@@ -7,6 +7,7 @@ Never touches other mods or saves.
 """
 import json, filecmp, os, shutil, subprocess, sys, time
 from pathlib import Path
+from project import validate_tree
 
 ROOT = Path(__file__).resolve().parents[1]
 NAME = 'VolumetricExplosionFX'
@@ -34,6 +35,7 @@ def main():
     if not (src / 'Plugins' / (NAME + '.dll')).exists(): sys.exit('ERROR: no build found; run Tools/project.py build first.')
     if not (ksp / 'GameData').is_dir(): sys.exit('ERROR: kspRoot has no GameData: ' + str(ksp))
     if ksp_running(): sys.exit('ERROR: KSP is running; close it before installing.')
+    validate_tree(src)
     label = sys.argv[1] if len(sys.argv) > 1 else 'dev'
     backup = None
     if dest.exists():

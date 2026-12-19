@@ -4,26 +4,65 @@ import argparse, hashlib, json, os, shutil, subprocess, sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 
+def bundle_names(platform):
+    return ['vefx-' + platform + suffix + '.unity3d'
+            for suffix in ('', '-ground', '-air', '-nuke')]
+
+
+def hash_contents(path, digest, bundle=False):
+    with path.open('rb') as stream:
+        if bundle:
+            if stream.read(7) != b'UnityFS':
+                raise RuntimeError('Shader bundle checksum/format failed: ' + path.name)
+            stream.seek(0)
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(block)
+
+
+def file_sha256(path, bundle=False):
+    digest = hashlib.sha256()
+    hash_contents(path, digest, bundle)
+    return digest.hexdigest()
+
+
+def bundle_checksums(directory, platform):
+    checksums = {}
+    for name in bundle_names(platform):
+        path = directory / name
+        if not path.is_file():
+            raise RuntimeError('Missing shader bundle: ' + name)
+        checksums[name] = file_sha256(path, bundle=True)
+    return checksums
+
+
 def sources_digest():
     h=hashlib.sha256()
     for p in sorted((ROOT/'RenderAssets').rglob('*')):
         if p.is_file() and p.suffix!='.meta':
-            h.update(p.relative_to(ROOT).as_posix().encode());h.update(p.read_bytes())
-    h.update(Path(__file__).read_bytes())
-    h.update((ROOT/'Tools'/'firesim.py').read_bytes())   # the baked fireball simulation is part of the bundle
+            h.update(p.relative_to(ROOT).as_posix().encode());hash_contents(p, h)
+    hash_contents(Path(__file__), h)
+    for name in ('Core/FireSim.cs', 'Core/FireSimTable.cs', 'Unity/FireSimBindings.cs'):
+        hash_contents(ROOT/'Source'/name, h)
+    hash_contents(ROOT/'Tools'/'firesim.py', h)   # the baked fireball simulation is part of the bundle
     return h.hexdigest()
 
 def ensure_firesim():
-    """Bake the fireball simulation (numpy, ~2 min) when missing or when Tools/firesim.py changed."""
+    """Bake the fireball simulation when missing or when Tools/firesim.py changed."""
     script=ROOT/'Tools'/'firesim.py'
     out=ROOT/'work'/'firesim'
     stamp=out/'stamp.txt'
-    digest=hashlib.sha256(script.read_bytes()).hexdigest()
-    ready=all((out/('fire_'+v+'.bin')).exists() for v in ('ground','ground2','ground3','ground4','air','air2','nuke','nuke2','nukeair')) and stamp.exists() and stamp.read_text().strip()==digest
-    if ready: return
-    print('Baking the fireball simulation (Tools/firesim.py, a couple of minutes)...')
+    from firesim import LEVELS, VARIANTS, bake_stamp, make_params, sample_count
+    def ready(level, variant):
+        params = make_params(variant, original=level==1)
+        count = sample_count(variant) if level==3 else params.frames
+        path = out / LEVELS[level-1] / ('fire_' + variant + '.bin')
+        return path.is_file() and path.stat().st_size == params.nx * params.ny * params.nz * count * 4
+    table=ROOT/'Source'/'Core'/'FireSimTable.cs'
+    if (stamp.exists() and table.is_file() and stamp.read_text().strip()==bake_stamp(table)
+            and all(ready(level, v) for level in (1, 2, 3) for v in VARIANTS)):
+        return
+    print('Baking all three detail levels for nine fireball volumes (Tools/firesim.py)...', flush=True)
     subprocess.run([sys.executable,str(script),'--bake'],check=True,cwd=ROOT)
-    stamp.write_text(digest+chr(10))
 
 def replace_file(source,target):
     if os.path.lexists(target): os.remove(target)
@@ -134,9 +173,11 @@ def main():
         '-logFile',str(log)]+(['-force-d3d11'] if os.name=='nt' and a.target=='windows' else ['-force-glcore']),env=env,check=True,cwd=ROOT)
     if not validation.exists(): raise RuntimeError('Unity did not produce validation; inspect ignored work/Unity log (license or compilation failure).')
     result=json.loads(validation.read_text())
-    bundle=output/('vefx-'+a.target+'.unity3d')
-    if not result.get('bundle_built') or bundle.read_bytes()[:7]!=b'UnityFS': raise RuntimeError('Invalid bundle build.')
-    result.update(source_sha256=sources_digest(),sha256=hashlib.sha256(bundle.read_bytes()).hexdigest())
+    if not result.get('bundle_built'):
+        raise RuntimeError('Invalid bundle build.')
+    checksums = bundle_checksums(output, a.target)
+    result.update(source_sha256=sources_digest(), bundle_sha256=checksums,
+                  sha256=checksums[bundle_names(a.target)[0]])
     receipt.write_text(json.dumps(result,indent=2)+'\n')
     print('Verified original shader bundle:',a.target,'host render probe:',result['host_render_probe'])
 

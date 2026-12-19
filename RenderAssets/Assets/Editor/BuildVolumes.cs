@@ -4,6 +4,7 @@ using System.IO;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
+using VolumetricExplosionFX.Core;
 
 public static class BuildVolumes
 {
@@ -62,14 +63,32 @@ public static class BuildVolumes
             Texture2D smokeA,smokeB; SmokeFlipbook.Ensure(out smokeA,out smokeB);
             BlueNoise.Ensure();
             if(smokeA==null||smokeB==null) throw new Exception("Smoke flipbook generation failed.");
-            Texture3D fireGround=FireSimTexture.Ensure("ground"), fireGround2=FireSimTexture.Ensure("ground2"), fireAir=FireSimTexture.Ensure("air");
-            FireSimTexture.Ensure("ground3"); FireSimTexture.Ensure("ground4"); FireSimTexture.Ensure("air2"); FireSimTexture.Ensure("nuke"); FireSimTexture.Ensure("nuke2"); FireSimTexture.Ensure("nukeair");
-            if(fireGround==null||fireAir==null) throw new Exception("Fire simulation textures failed.");
             Directory.CreateDirectory(output);
             var bundle=new AssetBundleBuild { assetBundleName="vefx-"+platform+".unity3d",
                 assetNames=new[]{"Assets/Shaders/HeroVolume.shader","Assets/Shaders/HeroFlare.shader","Assets/Shaders/Particle.shader","Assets/Shaders/HeatDistortion.shader","Assets/Shaders/Debris.shader",NoiseTexture.AssetPath,
-                    "Assets/Shaders/Smoke.shader","Assets/Shaders/PartFragment.shader","Assets/Shaders/Scorch.shader","Assets/Shaders/SmokeShadow.shader","Assets/Shaders/GroundWave.shader","Assets/Shaders/Trail.shader","Assets/Shaders/Flame.shader","Assets/Shaders/FireVolume.shader","Assets/Shaders/Composite.shader","Assets/Shaders/NukeVolume.shader","Assets/Shaders/NukeGlare.shader","Assets/Shaders/CloudProbe.shader","Assets/Shaders/NukeShadow.shader","Assets/Shaders/SplashVolume.shader",SmokeFlipbook.PathA,SmokeFlipbook.PathB,BlueNoise.AssetPath,FireSimTexture.AssetPath("ground"),FireSimTexture.AssetPath("ground2"),FireSimTexture.AssetPath("ground3"),FireSimTexture.AssetPath("ground4"),FireSimTexture.AssetPath("air"),FireSimTexture.AssetPath("air2"),FireSimTexture.AssetPath("nuke"),FireSimTexture.AssetPath("nuke2"),FireSimTexture.AssetPath("nukeair")} };
-            if(BuildPipeline.BuildAssetBundles(output,new[]{bundle},BuildAssetBundleOptions.ForceRebuildAssetBundle|
+                    "Assets/Shaders/Smoke.shader","Assets/Shaders/PartFragment.shader","Assets/Shaders/Scorch.shader","Assets/Shaders/SmokeShadow.shader","Assets/Shaders/GroundWave.shader","Assets/Shaders/Trail.shader","Assets/Shaders/Flame.shader","Assets/Shaders/FireVolume.shader","Assets/Shaders/Composite.shader","Assets/Shaders/NukeVolume.shader","Assets/Shaders/NukeGlare.shader","Assets/Shaders/CloudProbe.shader","Assets/Shaders/NukeShadow.shader","Assets/Shaders/SplashVolume.shader",SmokeFlipbook.PathA,SmokeFlipbook.PathB,BlueNoise.AssetPath} };
+            // Keep each bundle below 2 GiB even before compression. Load only the selected
+            // textures from the main bundle, or the three dense families on demand.
+            var mainAssets=new List<string>(bundle.assetNames);
+            var dense=new Dictionary<string,List<string>>();
+            foreach(string family in new[]{"ground","air","nuke"}) dense.Add(family,new List<string>());
+            for(int level=1;level<=3;level++)
+            {
+                foreach(FireSim.Variant run in FireSim.Table(level))
+                {
+                    var tex=FireSimTexture.Ensure(level,run);
+                    string asset=FireSim.AssetPath(level,run.Name);
+                    if(tex==null) throw new Exception("Fire simulation texture failed: "+asset);
+                    if(level==3) dense[run.Family].Add(asset);
+                    else mainAssets.Add(asset);
+                    Resources.UnloadAsset(tex);
+                }
+            }
+            bundle.assetNames=mainAssets.ToArray();
+            var bundles=new List<AssetBundleBuild>{bundle};
+            foreach(var pair in dense)
+                bundles.Add(new AssetBundleBuild { assetBundleName="vefx-"+platform+"-"+pair.Key+".unity3d",assetNames=pair.Value.ToArray() });
+            if(BuildPipeline.BuildAssetBundles(output,bundles.ToArray(),BuildAssetBundleOptions.ForceRebuildAssetBundle|
                 BuildAssetBundleOptions.ChunkBasedCompression,target)==null) throw new Exception("Bundle build failed.");
             foreach(Shader compiled in new[]{shader,flare,particle,distortion,debris,smoke,fragment,scorch,smokeShadow,groundWave,trail,flame,fire,composite,nukeGlare,cloudProbe,nukeShadow})
                 foreach(var message in ShaderUtil.GetShaderMessages(compiled))
@@ -79,6 +98,18 @@ public static class BuildVolumes
                 platform=="mac"&&Application.platform==RuntimePlatform.OSXEditor;
             if(host)
             {
+                foreach(var built in bundles)
+                {
+                    AssetBundle check=AssetBundle.LoadFromFile(Path.Combine(output,built.assetBundleName));
+                    if(check==null) throw new Exception("Cannot reload "+built.assetBundleName);
+                    try
+                    {
+                        var names=new HashSet<string>(check.GetAllAssetNames(),StringComparer.OrdinalIgnoreCase);
+                        foreach(string asset in built.assetNames)
+                            if(!names.Contains(asset)) throw new Exception("Missing "+asset+" in "+built.assetBundleName);
+                    }
+                    finally { check.Unload(true); }
+                }
                 AssetBundle loaded=AssetBundle.LoadFromFile(Path.Combine(output,bundle.assetBundleName));
                 if(loaded==null) throw new Exception("Built bundle could not be reloaded.");
                 try

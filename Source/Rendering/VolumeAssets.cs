@@ -22,8 +22,8 @@ namespace VolumetricExplosionFX.Rendering
         internal Shader Particle, Debris;
         Shader ownedShader, ownedFlare, ownedDistort, ownedSmoke, ownedScorch, ownedShadow, ownedWave, ownedTrail, ownedFlame, ownedFire, ownedComposite, ownedNuke, ownedGlare, ownedProbe, ownedNukeShadow, ownedSplash;
         Texture2D smokeA, smokeB;
-        Texture3D noise, simGround, simAir;
-        Texture3D[] simRuns;   // the extra baked runs (ground 2-4, air 2), destroyed with the rest
+        Texture3D noise;
+        Texture3D[] simRuns;
         Texture2D blueNoise;
         internal Texture3D Noise { get { return noise; } }
         internal string Status="disabled";
@@ -42,9 +42,8 @@ namespace VolumetricExplosionFX.Rendering
             string usual=Path.Combine(KSPUtil.ApplicationRootPath,"GameData/VolumetricExplosionFX/Assets/"+file);
             return File.Exists(usual)?usual:null;
         }
-        // saveMemory (video memory saver): only the first ground and air runs and two nuclear ones (about 110 MB of video
-        // memory less): the extra runs only add variety, and a 1 GB card crashed reloading them on the next scene.
-        internal VolumeAssets(bool volumetric,bool saveMemory=false)
+        // The memory saver keeps the first ground and air runs and both types of nuclear burst.
+        internal VolumeAssets(bool volumetric,bool saveMemory,int detailLevel)
         {
             GraphicsDeviceType api=SystemInfo.graphicsDeviceType;
             if(api!=GraphicsDeviceType.Direct3D11 && api!=GraphicsDeviceType.OpenGLCore && api!=GraphicsDeviceType.Metal)
@@ -70,42 +69,25 @@ namespace VolumetricExplosionFX.Rendering
                 if(noise==null) { Status="noise texture missing; particles"+extras;return; }
                 Material=new Material(shader);
                 Material.SetTexture("_NoiseTex",noise);
-                var simGround=bundle.LoadAsset<Texture3D>("Assets/FireSim/FireSim_ground.asset");
-                var simAir=bundle.LoadAsset<Texture3D>("Assets/FireSim/FireSim_air.asset");
-                if(simGround!=null&&simAir!=null)
+                int loadedLevel=LoadSimulations(bundle,path,detailLevel,saveMemory);
+                VolumeEvolution.UseSim=loadedLevel>0;
+                if(VolumeEvolution.UseSim)
                 {
-                    Material.SetTexture("_FireSimGround",simGround); Material.SetTexture("_FireSimAir",simAir);
-                    // More baked runs (variety): explosions draw them only when they loaded.
-                    var simGround2=saveMemory?null:bundle.LoadAsset<Texture3D>("Assets/FireSim/FireSim_ground2.asset");
-                    var simGround3=saveMemory?null:bundle.LoadAsset<Texture3D>("Assets/FireSim/FireSim_ground3.asset");
-                    var simGround4=saveMemory?null:bundle.LoadAsset<Texture3D>("Assets/FireSim/FireSim_ground4.asset");
-                    var simAir2=saveMemory?null:bundle.LoadAsset<Texture3D>("Assets/FireSim/FireSim_air2.asset");
-                    var simNuke=bundle.LoadAsset<Texture3D>("Assets/FireSim/FireSim_nuke.asset");
-                    var simNuke2=saveMemory?null:bundle.LoadAsset<Texture3D>("Assets/FireSim/FireSim_nuke2.asset");
-                    var simNukeAir=bundle.LoadAsset<Texture3D>("Assets/FireSim/FireSim_nukeair.asset");
-                    FireSim.NukeHave[0]=simNuke!=null; FireSim.NukeHave[1]=simNuke2!=null; FireSim.NukeHave[2]=simNukeAir!=null;
-                    FireSim.GroundLoaded=simGround2==null?1:simGround3==null||simGround4==null?2:4;
-                    FireSim.AirLoaded=simAir2==null?1:2;
-                    BindRuns(Material,simGround2,simGround3,simGround4,simAir2,simNuke,simNuke2,simNukeAir);
-                    simRuns=new[]{simGround2,simGround3,simGround4,simAir2,simNuke,simNuke2,simNukeAir};
-                    if(Shadow!=null)
-                    {
-                        // The smoke shadow follows the sun's ray through the same simulated gas.
-                        Shadow.SetTexture("_FireSimGround",simGround); Shadow.SetTexture("_FireSimAir",simAir);
-                        BindRuns(Shadow,simGround2,simGround3,simGround4,simAir2,simNuke,simNuke2,simNukeAir);
-                        Shadow.SetVector("_SimDims",new Vector4(FireSimTable.GroundNx,FireSimTable.GroundNy,FireSimTable.GroundNz,FireSimTable.GroundFrames));
-                        Shadow.SetVector("_SimAirDims",new Vector4(FireSimTable.AirNx,FireSimTable.AirNy,FireSimTable.AirNz,FireSimTable.AirFrames));
-                        Shadow.SetVector("_SimGeom",new Vector4(FireSimTable.GroundHalf,FireSimTable.GroundHeight,FireSimTable.AirHalf,FireSimTable.AirHeight));
-                    }
-                    Material.SetVector("_SimDims",new Vector4(FireSimTable.GroundNx,FireSimTable.GroundNy,FireSimTable.GroundNz,FireSimTable.GroundFrames));
-                    Material.SetVector("_SimAirDims",new Vector4(FireSimTable.AirNx,FireSimTable.AirNy,FireSimTable.AirNz,FireSimTable.AirFrames));
-                    Material.SetVector("_SimGeom",new Vector4(FireSimTable.GroundHalf,FireSimTable.GroundHeight,FireSimTable.AirHalf,FireSimTable.AirHeight));
-                    this.simGround=simGround; this.simAir=simAir;
-                    VolumeEvolution.UseSim=true;
+                    FireSim.SelectDetail(loadedLevel);
+                    FireSim.GroundLoaded=saveMemory?1:4;
+                    FireSim.AirLoaded=saveMemory?1:2;
+                    FireSim.NukeHave[0]=FireSim.NukeHave[2]=true;
+                    FireSim.NukeHave[1]=!saveMemory;
+                    if(Shadow!=null) FireSimBindings.Bind(Shadow,simRuns,loadedLevel,true);
                 }
                 blueNoise=bundle.LoadAsset<Texture2D>("Assets/Noise/VefxBlueNoise.asset");
                 if(blueNoise!=null) Material.SetTexture("_BlueNoise",blueNoise);
-                if(VolumeEvolution.UseSim) { SimMaterial=new Material(Material); SimMaterial.EnableKeyword("VEFX_SIM"); }
+                if(VolumeEvolution.UseSim)
+                {
+                    SimMaterial=new Material(Material);
+                    SimMaterial.EnableKeyword("VEFX_SIM");
+                    FireSimBindings.Bind(SimMaterial,simRuns,loadedLevel);
+                }
                 ownedShader=shader;
                 Shader flare=Supported(bundle,"Assets/Shaders/HeroFlare.shader");
                 if(flare!=null) { FlareMaterial=new Material(flare); ownedFlare=flare; }
@@ -151,7 +133,7 @@ namespace VolumetricExplosionFX.Rendering
                 Cube.triangles=new[]{0,2,1,0,3,2,4,5,6,4,6,7,0,4,7,0,7,3,1,2,6,1,6,5,0,1,5,0,5,4,3,7,6,3,6,2};
                 Cube.RecalculateBounds();
                 Warmup();
-                Status="shock dome / "+platform+" / "+api+(FlareMaterial!=null?" + glare":" (no glare)")+(DistortMaterial!=null?" + refraction":" (no refraction)")+(FireMaterial!=null?" + 3D fires":"")+(VolumeEvolution.UseSim?" + simulated fireballs ("+FireSim.GroundLoaded+" ground, "+FireSim.AirLoaded+" air shapes)":"")+(NukeMaterial!=null?" + nuclear clouds":"")+(SplashMaterial!=null?" + water splashes":"")+
+                Status="shock dome / "+platform+" / "+api+(FlareMaterial!=null?" + glare":" (no glare)")+(DistortMaterial!=null?" + refraction":" (no refraction)")+(FireMaterial!=null?" + 3D fires":"")+(VolumeEvolution.UseSim?" + simulated fireballs (detail "+loadedLevel+", "+FireSim.GroundLoaded+" ground, "+FireSim.AirLoaded+" air shapes)":"")+(NukeMaterial!=null?" + nuclear clouds":"")+(SplashMaterial!=null?" + water splashes":"")+
                     (Particle!=null?" + original sprites":"")+extras+" (runtime visual test required)";
             }
             catch(Exception ex)
@@ -164,21 +146,58 @@ namespace VolumetricExplosionFX.Rendering
             if(Material==null&&Fragment==null&&Scorch==null&&TrailMaterial==null&&Flame==null&&noise!=null) { UnityEngine.Object.Destroy(noise); noise=null; }
         }
         bool InUse { get { return Material!=null||Particle!=null||Debris!=null||SmokeFire!=null||Fragment!=null||Scorch!=null||TrailMaterial!=null||Flame!=null; } }
-        // Prepares every shader program at flight start (hidden by the scene load) instead of on the
-        // first explosion, which otherwise stalls the frame while the driver compiles them.
-        static void BindRuns(Material m,Texture3D ground2,Texture3D ground3,Texture3D ground4,Texture3D air2,Texture3D nuke,Texture3D nuke2,Texture3D nukeAir)
+        // Load one complete set. A missing or incompatible bundle must never mix different
+        // clocks or texture layouts in the same draw. Levels 1 and 2 live in the main bundle.
+        int LoadSimulations(AssetBundle main,string path,int requested,bool saveMemory)
         {
-            if(ground2!=null) m.SetTexture("_FireSimGround2",ground2); if(ground3!=null) m.SetTexture("_FireSimGround3",ground3);
-            if(ground4!=null) m.SetTexture("_FireSimGround4",ground4); if(air2!=null) m.SetTexture("_FireSimAir2",air2);
-            if(nuke2!=null) m.SetTexture("_FireSimNuke2",nuke2);
-            if(nukeAir!=null) m.SetTexture("_FireSimNukeAir",nukeAir);
-            if(nuke!=null||nuke2!=null||nukeAir!=null)
+            for(int level=requested;level>=1;level--)
             {
-                if(nuke!=null) m.SetTexture("_FireSimNuke",nuke);
-                m.SetVector("_SimNukeDims",new Vector4(FireSimTable.NukeNx,FireSimTable.NukeNy,FireSimTable.NukeNz,FireSimTable.NukeFrames));
-                m.SetVector("_SimNukeGeom",new Vector4(FireSimTable.NukeHalf,FireSimTable.NukeHeight,0,0));
+                FireSim.Variant[] runs=FireSim.Table(level);
+                var textures=new Texture3D[runs.Length];
+                AssetBundle familyBundle=null;
+                string family=null;
+                try
+                {
+                    for(int i=0;i<runs.Length;i++)
+                    {
+                        FireSim.Variant run=runs[i];
+                        if(!run.Required(saveMemory)) continue;
+                        if(level==3&&family!=run.Family)
+                        {
+                            if(familyBundle!=null)
+                            {
+                                familyBundle.Unload(false);
+                                familyBundle=null;
+                            }
+                            family=run.Family;
+                            string file=Path.GetFileNameWithoutExtension(path)+"-"+family+".unity3d";
+                            string next=Path.Combine(Path.GetDirectoryName(path),file);
+                            familyBundle=File.Exists(next)?AssetBundle.LoadFromFile(next):null;
+                            if(familyBundle==null) throw new IOException("Missing or unreadable "+file);
+                        }
+                        AssetBundle source=level==3?familyBundle:main;
+                        string asset=FireSim.AssetPath(level,run.Name);
+                        var tex=source.LoadAsset<Texture3D>(asset);
+                        textures[i]=tex;
+                        if(tex==null||tex.width!=run.Width(level)||tex.height!=run.Ny||tex.depth!=run.Depth(level))
+                            throw new InvalidDataException("Missing or incompatible "+asset);
+                        // Only the shader reads these fields after loading. Release the CPU copy per run.
+                        if(tex.isReadable) tex.Apply(false,true);
+                    }
+                    simRuns=textures;
+                    return level;
+                }
+                catch(Exception ex)
+                {
+                    foreach(Texture3D tex in textures) if(tex!=null) UnityEngine.Object.Destroy(tex);
+                    Debug.LogWarning("[VEFX] Skipping explosion detail "+level+": "+ex.Message);
+                }
+                finally { if(familyBundle!=null) familyBundle.Unload(false); }
             }
+            return 0;
         }
+
+        // Prepare the selected shader variants at flight start, before the first explosion.
         void Warmup()
         {
             var watch=System.Diagnostics.Stopwatch.StartNew();
@@ -191,9 +210,10 @@ namespace VolumetricExplosionFX.Rendering
                 {
                     try { if(variants.Add(new ShaderVariantCollection.ShaderVariant(shader,pass))) added++; }
                     catch(ArgumentException) { } // the shader has no pass of this type
-                    if(shader==ownedShader&&SimMaterial!=null)
+                    Material selected=shader==ownedShader?SimMaterial:shader==ownedShadow?Shadow:null;
+                    if(selected!=null)
                     {
-                        try { if(variants.Add(new ShaderVariantCollection.ShaderVariant(shader,pass,"VEFX_SIM"))) added++; }
+                        try { if(variants.Add(new ShaderVariantCollection.ShaderVariant(shader,pass,selected.shaderKeywords))) added++; }
                         catch(ArgumentException) { }
                     }
                 }
@@ -267,7 +287,6 @@ namespace VolumetricExplosionFX.Rendering
             if(Particle!=null) UnityEngine.Object.Destroy(Particle);
             if(Debris!=null) UnityEngine.Object.Destroy(Debris);
             if(noise!=null) UnityEngine.Object.Destroy(noise);
-            if(simGround!=null) UnityEngine.Object.Destroy(simGround); if(simAir!=null) UnityEngine.Object.Destroy(simAir);
             if(simRuns!=null) foreach(var t in simRuns) if(t!=null) UnityEngine.Object.Destroy(t);
             VolumeEvolution.UseSim=false; FireSim.GroundLoaded=1; FireSim.AirLoaded=1; FireSim.NukeHave[0]=FireSim.NukeHave[1]=FireSim.NukeHave[2]=false;
             if(blueNoise!=null) UnityEngine.Object.Destroy(blueNoise);
